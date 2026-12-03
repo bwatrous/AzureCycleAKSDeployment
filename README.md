@@ -4,7 +4,7 @@ Build a CycleCloud 8 insiders image, push it to Azure Container Registry (ACR), 
 
 This walkthrough follows the tested WSL workflow. Run the commands in a **WSL Bash terminal**, with Docker available in WSL. Azure authentication and Docker authentication are separate steps so that Azure CLI does not try to invoke Windows Docker.
 
-Follow this page in order: build and push the image, complete the linked Bicep guide in step 4, then return here to connect to AKS and install CycleCloud. Infrastructure configuration and deployment instructions live only in the Bicep guide. The service account must currently be applied separately.
+Follow this page in order: build and push the image, complete the linked Bicep guide in step 4, then return here to connect to AKS and install CycleCloud. Infrastructure configuration and deployment instructions live only in the Bicep guide.
 
 ## 1. Get the repository and check prerequisites
 
@@ -253,15 +253,9 @@ The context must match your intended cluster; it was `cyclecloud-aks` in the tes
 
 If you run Windows Azure CLI from WSL, it may require a Windows-form path for `--file`. Use the equivalent path, such as `C:/Users/<windows-username>/.kube/config`, for that Azure CLI argument while keeping `KUBECONFIG` set to the `/mnt/c/...` path for Linux `kubectl`.
 
-## 6. Configure CycleCloud and apply its service account
+## 6. Configure CycleCloud and its service account
 
-This is still a manual configuration step. Bicep does not update the chart or the Kubernetes service-account manifest.
-
-Edit the [service-account manifest](./charts/cyclecloud/cyclecloud-sa.yaml):
-
-- Set `metadata.annotations.azure.workload.identity/client-id` to the literal `workloadIdentityClientId` output recorded in the Bicep guide.
-- Keep `metadata.name: cyclecloud-sa` and `metadata.namespace: default`, matching the Bicep federation settings.
-- Do not put shell variables or Helm expressions in this plain Kubernetes YAML.
+Helm manages [cyclecloud-sa](./charts/cyclecloud/templates/ServiceAccount.yaml) using `azureIdentity.clientID` from your values. Install the chart in `default`, matching the service account and Bicep federated identity subject.
 
 Keep the tracked [chart defaults](./charts/cyclecloud/values.yaml) unchanged. Create `charts/cyclecloud/values.local.yaml` containing only your environment-specific overrides from the table below, using the same nested YAML structure as the defaults (for example, `containerImage` under `cycle`).
 
@@ -269,6 +263,7 @@ Helm merges this file over the chart's base `values.yaml` only when you explicit
 
 | Value | Setting |
 |-------|---------|
+| `azureIdentity.clientID` | Required `workloadIdentityClientId` output recorded in the Bicep guide. |
 | `cycle.containerImage` | The exact image pushed in step 3, including registry and tag. Run `printf '%s\n' "$IMAGE"` to display it. |
 | `cycle.useWorkloadIdentity` | `true`. |
 | `cycle.configureDefaultAccount` | `true` to configure the initial Azure account. |
@@ -283,18 +278,6 @@ The tested small configuration used a 1-CPU / 8-GiB request, a 2-CPU / 8-GiB lim
 
 > [!WARNING]
 > The existing `.gitignore` excludes `values.local.yaml`. Do not force-add it or commit passwords or personal configuration.
-
-The pod identity client ID belongs in the service-account annotation. Setting `azureIdentity.clientID` in chart values does not configure the current templates.
-
-From the repository root, validate and apply the service account:
-
-```bash
-kubectl apply --dry-run=server -f ./charts/cyclecloud/cyclecloud-sa.yaml
-kubectl apply -f ./charts/cyclecloud/cyclecloud-sa.yaml
-kubectl get serviceaccount cyclecloud-sa -n default
-```
-
-Helm does not create this account because the manifest is outside the chart's templates directory. Reapply it before a Helm upgrade if its identity annotation changes.
 
 ## 7. Validate and install the Helm chart
 
