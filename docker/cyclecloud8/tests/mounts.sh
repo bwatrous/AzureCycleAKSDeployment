@@ -34,16 +34,19 @@ mkdir -p /opt/cycle_server/{system,config,work,logs} \
 cat > /test-bin/python3 <<'EOF'
 #!/bin/bash
 touch /tmp/installer-reached
+printf '%s\0' "${@:2}" > /tmp/installer-args
 exit 73
 EOF
 chmod 755 /test-bin/python3
 
 run_startup() {
     local expected=${1:-73} result=0
+    if [[ $# -gt 0 ]]; then
+        shift
+    fi
     rm -f /tmp/installer-reached
     setpriv --reuid=1169 --regid=1169 --clear-groups \
-        env PATH="/test-bin:$PATH" USE_WORKLOAD_IDENTITY=false \
-        GENERATE_CS_CONFIG=false ENTRA_ENABLED=false \
+        env PATH="/test-bin:$PATH" "$@" \
         /bin/bash /startup.sh > /tmp/startup.log 2>&1 || result=$?
     if [[ $result != "$expected" ]]; then
         cat /tmp/startup.log >&2
@@ -57,6 +60,64 @@ run_startup() {
         exit 1
     fi
 }
+
+assert_installer_args() {
+    local -a actual
+    local index=0
+    mapfile -d '' -t actual < /tmp/installer-args
+    if [[ ${#actual[@]} != $# ]]; then
+        printf 'FAIL: unexpected installer arguments: %q\n' "${actual[@]}" >&2
+        exit 1
+    fi
+    for argument in "$@"; do
+        if [[ ${actual[index]} != "$argument" ]]; then
+            printf 'FAIL: expected %q, got %q\n' "$argument" "${actual[index]}" >&2
+            exit 1
+        fi
+        index=$((index + 1))
+    done
+}
+
+default_options=(
+    --username=cc_admin --publickey= --storageAccount= --resourceGroup=
+    --webServerMaxHeapSize=8192M --webServerPort=8080
+    --webServerSslPort=8443 --webServerClusterPort=9443
+    --webServerHostname= --storageManagedIdentity=
+)
+run_startup 73
+assert_installer_args --useManagedIdentity --generateCsConfig "${default_options[@]}"
+run_startup 73 CYCLECLOUD_USERNAME= CYCLECLOUD_WEBSERVER_MAX_HEAP_SIZE= \
+    CYCLECLOUD_WEBSERVER_PORT= CYCLECLOUD_WEBSERVER_SSL_PORT= \
+    CYCLECLOUD_WEBSERVER_CLUSTER_PORT= USE_WORKLOAD_IDENTITY= \
+    GENERATE_CS_CONFIG= ENTRA_ENABLED= DRYRUN= NO_DEFAULT_ACCOUNT=
+assert_installer_args --useManagedIdentity --generateCsConfig "${default_options[@]}"
+echo "PASS: unset and empty environment values use startup defaults."
+
+run_startup 73 DRYRUN=--dryrun NO_DEFAULT_ACCOUNT=--noDefaultAccount \
+    USE_WORKLOAD_IDENTITY=true GENERATE_CS_CONFIG=false \
+    CYCLECLOUD_USERNAME='admin user *' \
+    CYCLECLOUD_USER_PUBKEY=$'ssh-rsa test key\nsecond line' \
+    CYCLECLOUD_STORAGE=locker CYCLECLOUD_RESOURCE_GROUP='resource group' \
+    CYCLECLOUD_WEBSERVER_MAX_HEAP_SIZE=1024M CYCLECLOUD_WEBSERVER_PORT=9080 \
+    CYCLECLOUD_WEBSERVER_SSL_PORT=9444 CYCLECLOUD_WEBSERVER_CLUSTER_PORT=9555 \
+    CYCLECLOUD_HOSTNAME=example.test STORAGE_MANAGED_IDENTITY='/resource id/*' \
+    ENTRA_UID=ignored-when-disabled
+assert_installer_args --dryrun --noDefaultAccount --useWorkloadIdentity \
+    '--username=admin user *' $'--publickey=ssh-rsa test key\nsecond line' \
+    --storageAccount=locker '--resourceGroup=resource group' \
+    --webServerMaxHeapSize=1024M --webServerPort=9080 --webServerSslPort=9444 \
+    --webServerClusterPort=9555 --webServerHostname=example.test \
+    '--storageManagedIdentity=/resource id/*'
+echo "PASS: overrides preserve argument boundaries and existing flag syntax."
+
+run_startup 73 ENTRA_ENABLED=true \
+    ENTRA_TENANT_ID=tenant ENTRA_CLIENT_ID=client ENTRA_OBJECT_ID=object \
+    ENTRA_AUTH_ENDPOINT=https://example.test ENTRA_USERNAME= ENTRA_UID=
+assert_installer_args --useManagedIdentity --generateCsConfig --entraEnabled \
+    --entraTenantId=tenant --entraClientId=client --entraObjectId=object \
+    --entraAuthEndpoint=https://example.test --entraUsername=cc-vm-mi --entraUID=19000 \
+    "${default_options[@]}"
+echo "PASS: Entra arguments are conditional and empty values preserve defaults."
 
 for ownership in 0:1169:2775 1169:1169:755; do
     IFS=: read -r uid gid mode <<< "$ownership"

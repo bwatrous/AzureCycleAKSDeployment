@@ -6,6 +6,30 @@ CS_ROOT="/opt/cycle_server"
 
 STASH_ROOT="/opt_cycle_server"
 
+CYCLECLOUD_USERNAME="${CYCLECLOUD_USERNAME:-cc_admin}"
+CYCLECLOUD_USER_PUBKEY="${CYCLECLOUD_USER_PUBKEY:-}"
+CYCLECLOUD_STORAGE="${CYCLECLOUD_STORAGE:-}"
+CYCLECLOUD_RESOURCE_GROUP="${CYCLECLOUD_RESOURCE_GROUP:-}"
+CYCLECLOUD_WEBSERVER_MAX_HEAP_SIZE="${CYCLECLOUD_WEBSERVER_MAX_HEAP_SIZE:-8192M}"
+CYCLECLOUD_WEBSERVER_PORT="${CYCLECLOUD_WEBSERVER_PORT:-8080}"
+CYCLECLOUD_WEBSERVER_SSL_PORT="${CYCLECLOUD_WEBSERVER_SSL_PORT:-8443}"
+CYCLECLOUD_WEBSERVER_CLUSTER_PORT="${CYCLECLOUD_WEBSERVER_CLUSTER_PORT:-9443}"
+CYCLECLOUD_HOSTNAME="${CYCLECLOUD_HOSTNAME:-}"
+CYCLECLOUD_FORCE_DELETE_VMS="${CYCLECLOUD_FORCE_DELETE_VMS:-false}"
+CYCLECLOUD_FORCE_DELETE_VMSS="${CYCLECLOUD_FORCE_DELETE_VMSS:-false}"
+USE_WORKLOAD_IDENTITY="${USE_WORKLOAD_IDENTITY:-false}"
+STORAGE_MANAGED_IDENTITY="${STORAGE_MANAGED_IDENTITY:-}"
+GENERATE_CS_CONFIG="${GENERATE_CS_CONFIG:-true}"
+DRYRUN="${DRYRUN:-}"
+NO_DEFAULT_ACCOUNT="${NO_DEFAULT_ACCOUNT:-}"
+ENTRA_ENABLED="${ENTRA_ENABLED:-false}"
+ENTRA_TENANT_ID="${ENTRA_TENANT_ID:-}"
+ENTRA_CLIENT_ID="${ENTRA_CLIENT_ID:-}"
+ENTRA_OBJECT_ID="${ENTRA_OBJECT_ID:-}"
+ENTRA_AUTH_ENDPOINT="${ENTRA_AUTH_ENDPOINT:-}"
+ENTRA_USERNAME="${ENTRA_USERNAME:-cc-vm-mi}"
+ENTRA_UID="${ENTRA_UID:-19000}"
+
 copy_contents() {
     # Copy children, not source/. metadata onto a potentially root-owned mount.
     find "$1" -mindepth 1 -maxdepth 1 -exec cp -a -t "$2" -- {} +
@@ -113,52 +137,62 @@ fi
 # Now run or re-run the install script to ensure all accounts are configured.
 # CYCLECLOUD_PASSWORD is read from the environment by the install script so it is
 # not expanded into the shell trace (set -x).
-# options : 
+# options :
 #     DRYRUN="--dryrun" for testing
-#     NO_DEFAULT_ACCOUNT="--noDefaultAccount" to disable initial CycleCloud account creation
+#     NO_DEFAULT_ACCOUNT="--noDefaultAccount" to disable initial Azure account creation
 #     CYCLECLOUD_PASSWORD="" to use a randomized password
 #     CYCLECLOUD_HOSTNAME="X.X.X.X" to use a specific hostname or IP for clusternode-to-cyclecloud connections
 #
 # Special case: JVM Options are complex and difficult to pass through arguments.  
 # Instead, set them in the environment:
 #     CYCLECLOUD_WEBSERVER_JVM_OPTIONS
-if [ ${USE_WORKLOAD_IDENTITY} == "true" ]; then
-    IDENTITY_TYPE="--useWorkloadIdentity"
-else
-    IDENTITY_TYPE="--useManagedIdentity"
+installer_args=()
+if [ -n "$DRYRUN" ]; then
+    installer_args+=("$DRYRUN")
+fi
+if [ -n "$NO_DEFAULT_ACCOUNT" ]; then
+    installer_args+=("$NO_DEFAULT_ACCOUNT")
 fi
 
-if [ ${GENERATE_CS_CONFIG} == "false" ]; then
-    GENERATE_CS_CONFIG=""
+if [ "$USE_WORKLOAD_IDENTITY" == "true" ]; then
+    installer_args+=(--useWorkloadIdentity)
 else
-    GENERATE_CS_CONFIG="--generateCsConfig"
+    installer_args+=(--useManagedIdentity)
 fi
 
-if [ "${ENTRA_ENABLED}" = "true" ]; then
-    ENTRA_ENABLED="--entraEnabled"
-else
-    ENTRA_ENABLED=""
+if [ "$GENERATE_CS_CONFIG" == "true" ]; then
+    installer_args+=(--generateCsConfig)
 fi
 
-python3 /cs-install/scripts/cyclecloud_install.py \
-    ${IDENTITY_TYPE} --username=${CYCLECLOUD_USERNAME} \
-    --publickey="${CYCLECLOUD_USER_PUBKEY}" \
-    --storageAccount=${CYCLECLOUD_STORAGE} \
-    --resourceGroup=${CYCLECLOUD_RESOURCE_GROUP} ${DRYRUN} ${NO_DEFAULT_ACCOUNT} \
-    --webServerMaxHeapSize=${CYCLECLOUD_WEBSERVER_MAX_HEAP_SIZE} \
-    --webServerPort=${CYCLECLOUD_WEBSERVER_PORT} \
-    --webServerSslPort=${CYCLECLOUD_WEBSERVER_SSL_PORT} \
-    --webServerClusterPort=${CYCLECLOUD_WEBSERVER_CLUSTER_PORT} \
-    --webServerHostname="${CYCLECLOUD_HOSTNAME}" \
-    --storageManagedIdentity="${STORAGE_MANAGED_IDENTITY}" ${GENERATE_CS_CONFIG} ${ENTRA_ENABLED} \
-    --entraTenantId="${ENTRA_TENANT_ID}" \
-    --entraClientId="${ENTRA_CLIENT_ID}" \
-    --entraObjectId="${ENTRA_OBJECT_ID}" \
-    --entraAuthEndpoint="${ENTRA_AUTH_ENDPOINT}" \
-    --entraUsername="${ENTRA_USERNAME}" \
-    --entraUID="${ENTRA_UID}"
-    
+if [ "$ENTRA_ENABLED" == "true" ]; then
+    installer_args+=(--entraEnabled)
+    for option in \
+        "entraTenantId=$ENTRA_TENANT_ID" \
+        "entraClientId=$ENTRA_CLIENT_ID" \
+        "entraObjectId=$ENTRA_OBJECT_ID" \
+        "entraAuthEndpoint=$ENTRA_AUTH_ENDPOINT" \
+        "entraUsername=$ENTRA_USERNAME" \
+        "entraUID=$ENTRA_UID"; do
+        if [ -n "${option#*=}" ]; then
+            installer_args+=("--$option")
+        fi
+    done
+fi
 
+installer_args+=(
+    "--username=$CYCLECLOUD_USERNAME"
+    "--publickey=$CYCLECLOUD_USER_PUBKEY"
+    "--storageAccount=$CYCLECLOUD_STORAGE"
+    "--resourceGroup=$CYCLECLOUD_RESOURCE_GROUP"
+    "--webServerMaxHeapSize=$CYCLECLOUD_WEBSERVER_MAX_HEAP_SIZE"
+    "--webServerPort=$CYCLECLOUD_WEBSERVER_PORT"
+    "--webServerSslPort=$CYCLECLOUD_WEBSERVER_SSL_PORT"
+    "--webServerClusterPort=$CYCLECLOUD_WEBSERVER_CLUSTER_PORT"
+    "--webServerHostname=$CYCLECLOUD_HOSTNAME"
+    "--storageManagedIdentity=$STORAGE_MANAGED_IDENTITY"
+)
+
+python3 /cs-install/scripts/cyclecloud_install.py "${installer_args[@]}"
 
 # Enable force delete if specified
 cat <<EOF > ${CS_ROOT}/config/data/force_delete.txt
