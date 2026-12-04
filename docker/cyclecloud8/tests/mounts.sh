@@ -44,7 +44,7 @@ run_startup() {
     if [[ $# -gt 0 ]]; then
         shift
     fi
-    rm -f /tmp/installer-reached
+    rm -f /tmp/installer-reached /tmp/installer-args
     setpriv --reuid=1169 --regid=1169 --clear-groups \
         env PATH="/test-bin:$PATH" "$@" \
         /bin/bash /startup.sh > /tmp/startup.log 2>&1 || result=$?
@@ -84,13 +84,19 @@ default_options=(
     --webServerSslPort=8443 --webServerClusterPort=9443
     --webServerHostname= --storageManagedIdentity=
 )
+default_entra_options=(
+    --entraTenantId= --entraClientId= --entraObjectId=
+    --entraAuthEndpoint= --entraUsername=cc-vm-mi --entraUID=19000
+)
 run_startup 73
-assert_installer_args --useManagedIdentity --generateCsConfig "${default_options[@]}"
+assert_installer_args --useManagedIdentity --generateCsConfig \
+    "${default_options[@]}" "${default_entra_options[@]}"
 run_startup 73 CYCLECLOUD_USERNAME= CYCLECLOUD_WEBSERVER_MAX_HEAP_SIZE= \
     CYCLECLOUD_WEBSERVER_PORT= CYCLECLOUD_WEBSERVER_SSL_PORT= \
     CYCLECLOUD_WEBSERVER_CLUSTER_PORT= USE_WORKLOAD_IDENTITY= \
     GENERATE_CS_CONFIG= ENTRA_ENABLED= DRYRUN= NO_DEFAULT_ACCOUNT=
-assert_installer_args --useManagedIdentity --generateCsConfig "${default_options[@]}"
+assert_installer_args --useManagedIdentity --generateCsConfig \
+    "${default_options[@]}" "${default_entra_options[@]}"
 echo "PASS: unset and empty environment values use startup defaults."
 
 run_startup 73 DRYRUN=--dryrun NO_DEFAULT_ACCOUNT=--noDefaultAccount \
@@ -101,23 +107,25 @@ run_startup 73 DRYRUN=--dryrun NO_DEFAULT_ACCOUNT=--noDefaultAccount \
     CYCLECLOUD_WEBSERVER_MAX_HEAP_SIZE=1024M CYCLECLOUD_WEBSERVER_PORT=9080 \
     CYCLECLOUD_WEBSERVER_SSL_PORT=9444 CYCLECLOUD_WEBSERVER_CLUSTER_PORT=9555 \
     CYCLECLOUD_HOSTNAME=example.test STORAGE_MANAGED_IDENTITY='/resource id/*' \
-    ENTRA_UID=ignored-when-disabled
+    ENTRA_UID=19001
 assert_installer_args --dryrun --noDefaultAccount --useWorkloadIdentity \
     '--username=admin user *' $'--publickey=ssh-rsa test key\nsecond line' \
     --storageAccount=locker '--resourceGroup=resource group' \
     --webServerMaxHeapSize=1024M --webServerPort=9080 --webServerSslPort=9444 \
     --webServerClusterPort=9555 --webServerHostname=example.test \
-    '--storageManagedIdentity=/resource id/*'
+    '--storageManagedIdentity=/resource id/*' \
+    --entraTenantId= --entraClientId= --entraObjectId= \
+    --entraAuthEndpoint= --entraUsername=cc-vm-mi --entraUID=19001
 echo "PASS: overrides preserve argument boundaries and existing flag syntax."
 
 run_startup 73 ENTRA_ENABLED=true \
     ENTRA_TENANT_ID=tenant ENTRA_CLIENT_ID=client ENTRA_OBJECT_ID=object \
     ENTRA_AUTH_ENDPOINT=https://example.test ENTRA_USERNAME= ENTRA_UID=
 assert_installer_args --useManagedIdentity --generateCsConfig --entraEnabled \
+    "${default_options[@]}" \
     --entraTenantId=tenant --entraClientId=client --entraObjectId=object \
-    --entraAuthEndpoint=https://example.test --entraUsername=cc-vm-mi --entraUID=19000 \
-    "${default_options[@]}"
-echo "PASS: Entra arguments are conditional and empty values preserve defaults."
+    --entraAuthEndpoint=https://example.test --entraUsername=cc-vm-mi --entraUID=19000
+echo "PASS: Entra enablement is conditional and explicit arguments preserve defaults."
 
 for ownership in 0:1169:2775 1169:1169:755; do
     IFS=: read -r uid gid mode <<< "$ownership"
