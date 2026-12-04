@@ -166,17 +166,6 @@ fi
 
 if [ "$ENTRA_ENABLED" == "true" ]; then
     installer_args+=(--entraEnabled)
-    for option in \
-        "entraTenantId=$ENTRA_TENANT_ID" \
-        "entraClientId=$ENTRA_CLIENT_ID" \
-        "entraObjectId=$ENTRA_OBJECT_ID" \
-        "entraAuthEndpoint=$ENTRA_AUTH_ENDPOINT" \
-        "entraUsername=$ENTRA_USERNAME" \
-        "entraUID=$ENTRA_UID"; do
-        if [ -n "${option#*=}" ]; then
-            installer_args+=("--$option")
-        fi
-    done
 fi
 
 installer_args+=(
@@ -190,6 +179,12 @@ installer_args+=(
     "--webServerClusterPort=$CYCLECLOUD_WEBSERVER_CLUSTER_PORT"
     "--webServerHostname=$CYCLECLOUD_HOSTNAME"
     "--storageManagedIdentity=$STORAGE_MANAGED_IDENTITY"
+    "--entraTenantId=$ENTRA_TENANT_ID"
+    "--entraClientId=$ENTRA_CLIENT_ID"
+    "--entraObjectId=$ENTRA_OBJECT_ID"
+    "--entraAuthEndpoint=$ENTRA_AUTH_ENDPOINT"
+    "--entraUsername=$ENTRA_USERNAME"
+    "--entraUID=$ENTRA_UID"
 )
 
 python3 /cs-install/scripts/cyclecloud_install.py "${installer_args[@]}"
