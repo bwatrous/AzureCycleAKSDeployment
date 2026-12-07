@@ -13,14 +13,14 @@ if [[ ! $startup_timeout =~ ^[1-9][0-9]{0,4}$ ]]; then
     exit 2
 fi
 
-for tool in docker openssl; do
-    if ! command -v "$tool" >/dev/null; then
-        echo "Required tool not found: $tool" >&2
-        exit 1
-    fi
-done
-docker info >/dev/null
-docker image inspect "$image" >/dev/null
+tests_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$tests_dir/container-engine.sh"
+
+if ! command -v openssl >/dev/null; then
+    echo "Required tool not found: openssl" >&2
+    exit 1
+fi
+"$CONTAINER_ENGINE" image inspect "$image" >/dev/null
 
 container_id=
 test_workdir=
@@ -31,18 +31,18 @@ cleanup() {
     if [[ -n $container_id ]]; then
         if (( result != 0 )); then
             echo "FAIL: CycleCloud container smoke test; last 100 startup log lines:" >&2
-            docker logs --tail 100 "$container_id" >&2 || true
+            "$CONTAINER_ENGINE" logs --tail 100 "$container_id" >&2 || true
         fi
-        if ! docker rm --force --volumes "$container_id" >/dev/null; then
+        if ! "$CONTAINER_ENGINE" rm --force --volumes "$container_id" >/dev/null; then
             echo "Failed to remove test container: $container_id" >&2
             exit 1
         fi
     fi
     if [[ -n $test_workdir ]]; then
-        if ! docker run --rm --pull=never --network none --user 0:0 \
+        if ! "$CONTAINER_ENGINE" run --rm --pull=never --network none --user 0:0 \
             --mount "type=bind,source=$test_workdir,target=/smoke" \
             --entrypoint /bin/bash "$image" \
-            -c 'rm -rf -- /smoke/work /smoke/config /smoke/data'; then
+            -c 'rm -rf -- /smoke/work /smoke/config /smoke/data /smoke/logs /smoke/.ssh /smoke/system'; then
             echo "Failed to clean test volume directories: $test_workdir" >&2
             result=1
         elif ! rmdir -- "$test_workdir"; then
@@ -50,7 +50,7 @@ cleanup() {
             result=1
         fi
     fi
-    if [[ -n $upgrade_image ]] && ! docker image rm "$upgrade_image" >/dev/null; then
+    if [[ -n $upgrade_image ]] && ! "$CONTAINER_ENGINE" image rm "$upgrade_image" >/dev/null; then
         echo "Failed to remove upgrade test image: $upgrade_image" >&2
         result=1
     fi
@@ -67,7 +67,7 @@ prepare_empty_volumes() {
         mkdir "$test_workdir/$directory"
     done
     # Match the writable volume ownership supplied by Kubernetes, without host sudo.
-    docker run --rm --pull=never --network none --user 0:0 \
+    "$CONTAINER_ENGINE" run --rm --pull=never --network none --user 0:0 \
         --mount "type=bind,source=$test_workdir,target=/smoke" \
         --entrypoint /bin/bash "$image" \
         -c 'chown 0:1169 /smoke/work /smoke/config /smoke/data
@@ -80,11 +80,21 @@ prepare_empty_volumes() {
     done
 }
 
+prepare_ephemeral_volumes() {
+    "$CONTAINER_ENGINE" run --rm --pull=never --network none --user 0:0 \
+        --mount "type=bind,source=$test_workdir,target=/smoke" \
+        --entrypoint /bin/bash "$image" \
+        -ec 'rm -rf -- /smoke/logs /smoke/.ssh /smoke/system
+             mkdir /smoke/logs /smoke/.ssh /smoke/system
+             chown 0:1169 /smoke/logs /smoke/.ssh /smoke/system
+             chmod 2775 /smoke/logs /smoke/.ssh /smoke/system'
+}
+
 # Simulate a newer image: one new and one changed file in the stashed config,
 # and one new file in the stashed system directory.
 build_upgrade_image() {
     upgrade_image="cyclecloud-smoke-upgrade:$$-$RANDOM"
-    docker build --quiet --pull=false --network none --tag "$upgrade_image" - >/dev/null <<EOF
+    "$CONTAINER_ENGINE" build --quiet --pull=false --network none --tag "$upgrade_image" - >/dev/null <<EOF
 FROM $image
 USER root
 RUN echo smoke-upgrade > /opt_cycle_server/config/init/smoke-upgrade.txt \
@@ -110,19 +120,17 @@ for test_case in image empty-volumes existing-volumes upgrade; do
         run_image=$upgrade_image
     fi
     if [[ $test_case != image ]]; then
+        prepare_ephemeral_volumes
         mount_args+=(--read-only
-            --tmpfs /tmp:rw,exec,nosuid,mode=1777
-            --tmpfs /opt/cycle_server/logs:uid=0,gid=1169,mode=2775
-            --tmpfs /opt/cycle_server/.ssh:uid=0,gid=1169,mode=2775
-            --tmpfs /opt/cycle_server/system:rw,exec,uid=0,gid=1169,mode=2775)
-        for directory in work config data; do
+            --tmpfs /tmp:rw,exec,nosuid,mode=1777)
+        for directory in work config data logs .ssh system; do
             mount_args+=(--mount "type=bind,source=$test_workdir/$directory,target=/opt/cycle_server/$directory")
         done
     fi
 
     # Disposable credential; the logs are checked below to ensure it is never printed.
     test_password="Aa1!$(openssl rand -hex 24)"
-    container_id=$(docker run --detach --pull=never --network none \
+    container_id=$("$CONTAINER_ENGINE" run --detach --pull=never --network none \
         "${mount_args[@]}" \
         --env "CYCLECLOUD_PASSWORD=$test_password" \
         --env CYCLECLOUD_USERNAME=smoke-admin \
@@ -156,42 +164,42 @@ for test_case in image empty-volumes existing-volumes upgrade; do
         ' -- "$test_case")
 
     if [[ $test_case != image ]]; then
-        if [[ $(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$container_id") != true ]]; then
+        if [[ $("$CONTAINER_ENGINE" inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$container_id") != true ]]; then
             echo "FAIL: volume test container must have a read-only root filesystem." >&2
             exit 1
         fi
         echo "PASS: volume test container has a read-only root filesystem."
     fi
 
-    actual_user=$(docker exec "$container_id" id -un)
-    actual_uid=$(docker exec "$container_id" id -u)
-    actual_gid=$(docker exec "$container_id" id -g)
+    actual_user=$("$CONTAINER_ENGINE" exec "$container_id" id -un)
+    actual_uid=$("$CONTAINER_ENGINE" exec "$container_id" id -u)
+    actual_gid=$("$CONTAINER_ENGINE" exec "$container_id" id -g)
     if [[ $actual_user != cycle_server || $actual_uid != 1169 || $actual_gid != 1169 ]]; then
         echo "FAIL: expected cycle_server (1169:1169), got $actual_user ($actual_uid:$actual_gid)." >&2
         exit 1
     fi
-    docker exec "$container_id" /bin/bash -c \
+    "$CONTAINER_ENGINE" exec "$container_id" /bin/bash -c \
         'test "$(awk "/^Uid:/ {print \$2}" /proc/1/status)" = 1169'
     echo "PASS: default runtime user and startup process are non-root (cycle_server, UID 1169)."
 
     deadline=$((SECONDS + startup_timeout))
     healthy=false
     while (( SECONDS < deadline )); do
-        if [[ $(docker inspect --format '{{.State.Running}}' "$container_id") != true ]]; then
+        if [[ $("$CONTAINER_ENGINE" inspect --format '{{.State.Running}}' "$container_id") != true ]]; then
             echo "FAIL: container exited before startup completed." >&2
             exit 1
         fi
         # Persisted CLI config must be refreshed by this container's startup.
-        if docker exec "$container_id" /bin/bash -ec '
+        if "$CONTAINER_ENGINE" exec "$container_id" /bin/bash -ec '
             config=/opt/cycle_server/work/cli-home/.cycle/config.ini
             test -s "$config"
             test "$config" -nt /tmp/cyclecloud-smoke-started
         '; then
-            if http_code=$(docker exec "$container_id" curl --insecure --silent --show-error \
+            if http_code=$("$CONTAINER_ENGINE" exec "$container_id" curl --insecure --silent --show-error \
                 --connect-timeout 2 --max-time 5 --output /dev/null \
                 --write-out '%{http_code}' https://localhost:8443/health_monitor); then
                 if [[ $http_code == 200 ]]; then
-                    docker exec "$container_id" /opt/cycle_server/cycle_server status
+                    "$CONTAINER_ENGINE" exec "$container_id" /opt/cycle_server/cycle_server status
                     echo "PASS: CLI initialized, CycleCloud is running, and HTTPS /health_monitor returns 200."
                     healthy=true
                     break
@@ -208,7 +216,7 @@ for test_case in image empty-volumes existing-volumes upgrade; do
     fi
 
     # Capture first: with pipefail, grep -q closing the pipe early would hide a match.
-    container_logs=$(docker logs "$container_id" 2>&1)
+    container_logs=$("$CONTAINER_ENGINE" logs "$container_id" 2>&1)
     if grep -qF -- "$test_password" <<<"$container_logs"; then
         echo "FAIL: the CycleCloud password appears in the container logs." >&2
         exit 1
@@ -216,7 +224,7 @@ for test_case in image empty-volumes existing-volumes upgrade; do
     echo "PASS: the CycleCloud password does not appear in the container logs."
 
     if [[ $test_case != image ]]; then
-        docker exec "$container_id" /bin/bash -ec '
+        "$CONTAINER_ENGINE" exec "$container_id" /bin/bash -ec '
             for directory in work system config data logs .ssh; do
                 test "$(stat -c "%u:%g:%a" "/opt/cycle_server/$directory")" = 0:1169:2775
                 test -w "/opt/cycle_server/$directory"
@@ -230,7 +238,7 @@ for test_case in image empty-volumes existing-volumes upgrade; do
         if [[ $test_case == empty-volumes ]]; then
             # Simulate an older persisted config: drop a file the image provides
             # and locally modify another that must not be overwritten.
-            docker exec "$container_id" /bin/bash -ec '
+            "$CONTAINER_ENGINE" exec "$container_id" /bin/bash -ec '
                 for directory in work config data; do
                     printf "%s\n" "$directory" > "/opt/cycle_server/$directory/.smoke-persistence"
                 done
@@ -239,7 +247,7 @@ for test_case in image empty-volumes existing-volumes upgrade; do
             '
             echo "PASS: empty host-mounted work, config, and data directories were initialized."
         else
-            docker exec "$container_id" /bin/bash -ec '
+            "$CONTAINER_ENGINE" exec "$container_id" /bin/bash -ec '
                 for directory in work config data; do
                     test "$(cat "/opt/cycle_server/$directory/.smoke-persistence")" = "$directory"
                 done
@@ -249,7 +257,7 @@ for test_case in image empty-volumes existing-volumes upgrade; do
             echo "PASS: existing volumes retained markers; persisted config gained missing image files without overwriting local edits."
         fi
         if [[ $test_case == upgrade ]]; then
-            docker exec "$container_id" /bin/bash -ec '
+            "$CONTAINER_ENGINE" exec "$container_id" /bin/bash -ec '
                 cmp /opt_cycle_server/config/init/smoke-upgrade.txt /opt/cycle_server/config/init/smoke-upgrade.txt
                 if grep -qF "/* smoke-upgrade */" /opt/cycle_server/config/web/theme.css; then exit 1; fi
                 cmp /opt_cycle_server/system/smoke-upgrade.txt /opt/cycle_server/system/smoke-upgrade.txt
@@ -258,8 +266,8 @@ for test_case in image empty-volumes existing-volumes upgrade; do
         fi
     fi
 
-    docker exec "$container_id" /opt/cycle_server/cycle_server stop
-    docker rm --force --volumes "$container_id" >/dev/null
+    "$CONTAINER_ENGINE" exec "$container_id" /opt/cycle_server/cycle_server stop
+    "$CONTAINER_ENGINE" rm --force --volumes "$container_id" >/dev/null
     container_id=
     unset test_password
 done

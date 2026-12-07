@@ -76,14 +76,23 @@ From the repository root, run the [container smoke test](./docker/cyclecloud8/te
 bash docker/cyclecloud8/tests/smoke.sh "$IMAGE"
 ```
 
-The test requires Docker, Bash, and OpenSSL on the host and an already-built image.
-It tests four disposable containers sequentially using the normal startup script:
+The standalone tests require Bash, OpenSSL, and an image in Docker or Podman's
+local store. They prefer Docker when installed. Choose Podman explicitly for
+either test script:
+
+```bash
+CONTAINER_ENGINE=podman bash docker/cyclecloud8/tests/smoke.sh "$IMAGE"
+CONTAINER_ENGINE=podman bash docker/cyclecloud8/tests/mounts.sh ubuntu:24.04
+```
+
+The smoke test runs four disposable containers sequentially using the normal startup script:
 one with image-provided directories, then one with empty host folders bind-mounted
 at `/opt/cycle_server/{work,config,data}`, then a fresh container mounting
 those same populated folders, then an upgraded image on those folders. All volume cases use a read-only root filesystem
-and writable temporary mounts for `/tmp`, `/opt/cycle_server/logs`,
+and a tmpfs for `/tmp`, plus temporary bind folders for `/opt/cycle_server/logs`,
 `/opt/cycle_server/.ssh`, and `/opt/cycle_server/system`, matching the chart's
 writable paths (the chart mounts `system` as an `emptyDir`).
+The three bind folders are reset before each container.
 Each case checks that the
 default user and startup process run as `cycle_server` (UID/GID `1169`), waits for
 local CLI configuration to be refreshed by that startup, checks CycleCloud's
