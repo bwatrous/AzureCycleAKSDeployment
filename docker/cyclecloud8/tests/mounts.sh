@@ -8,15 +8,16 @@ if [[ ${1:-} != --container ]]; then
         exit 2
     fi
     tests_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-    exec docker run --rm --pull=never --network none --read-only --user 0:0 \
+    source "$tests_dir/container-engine.sh"
+    exec "$CONTAINER_ENGINE" run --rm --pull=never --network none --read-only --user 0:0 \
         --tmpfs /tmp:mode=1777 \
-        --tmpfs /opt/cycle_server/system:rw,exec,uid=0,gid=1169,mode=2775 \
-        --tmpfs /opt/cycle_server/config:rw,exec,uid=0,gid=1169,mode=2775 \
-        --tmpfs /opt/cycle_server/work:rw,exec,uid=0,gid=1169,mode=2775 \
-        --tmpfs /opt/cycle_server/data:uid=0,gid=1169,mode=2775 \
+        --tmpfs /opt/cycle_server/system:rw,exec,mode=2775 \
+        --tmpfs /opt/cycle_server/config:rw,exec,mode=2775 \
+        --tmpfs /opt/cycle_server/work:rw,exec,mode=2775 \
+        --tmpfs /opt/cycle_server/data:mode=2775 \
         --tmpfs /opt/cycle_server/data/ads:exec \
-        --tmpfs /opt/cycle_server/logs:uid=0,gid=1169,mode=2775 \
-        --tmpfs /opt/cycle_server/util:rw,exec,uid=0,gid=1169,mode=2775 \
+        --tmpfs /opt/cycle_server/logs:mode=2775 \
+        --tmpfs /opt/cycle_server/util:rw,exec,mode=2775 \
         --tmpfs /opt_cycle_server \
         --tmpfs /test-bin:exec \
         --mount "type=bind,source=$tests_dir/mounts.sh,target=/mounts.sh,readonly" \
@@ -25,12 +26,19 @@ if [[ ${1:-} != --container ]]; then
 fi
 
 command -v setpriv >/dev/null
+# Podman may seed tmpfs mounts from the image; start with empty fixtures on both engines.
+for directory in /opt/cycle_server/{system,config,work,data/ads,logs,util} /opt_cycle_server /test-bin; do
+    find "$directory" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+done
+find /opt/cycle_server/data -mindepth 1 -maxdepth 1 ! -name ads -exec rm -rf -- {} +
+
 same_contents() {
     test "$(sha256sum < "$1")" = "$(sha256sum < "$2")"
 }
 
 mkdir -p /opt/cycle_server/{system,config,work,logs} \
     /opt_cycle_server/{system,config,work,data/ads}
+chown 0:1169 /opt/cycle_server/{system,config,work,data,logs,util}
 cat > /test-bin/python3 <<'EOF'
 #!/bin/bash
 touch /tmp/installer-reached
