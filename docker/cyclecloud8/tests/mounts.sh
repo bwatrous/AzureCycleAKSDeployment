@@ -24,6 +24,8 @@ if [[ ${1:-} != --container ]]; then
         --entrypoint /bin/bash "$1" /mounts.sh --container
 fi
 
+export MOCK_STARTUP_SUCCESS_CODE=73
+
 command -v setpriv >/dev/null
 same_contents() {
     test "$(sha256sum < "$1")" = "$(sha256sum < "$2")"
@@ -35,12 +37,12 @@ cat > /test-bin/python3 <<'EOF'
 #!/bin/bash
 touch /tmp/installer-reached
 printf '%s\0' "${@:2}" > /tmp/installer-args
-exit 73
+exit "$MOCK_STARTUP_SUCCESS_CODE"
 EOF
 chmod 755 /test-bin/python3
 
 run_startup() {
-    local expected=${1:-73} result=0
+    local expected=${1:-$MOCK_STARTUP_SUCCESS_CODE} result=0
     if [[ $# -gt 0 ]]; then
         shift
     fi
@@ -53,8 +55,8 @@ run_startup() {
         echo "FAIL: expected startup exit $expected, got $result." >&2
         exit 1
     fi
-    if [[ ( $expected == 73 && ! -f /tmp/installer-reached ) ||
-          ( $expected != 73 && -f /tmp/installer-reached ) ]]; then
+    if [[ ( $expected == "$MOCK_STARTUP_SUCCESS_CODE" && ! -f /tmp/installer-reached ) ||
+          ( $expected != "$MOCK_STARTUP_SUCCESS_CODE" && -f /tmp/installer-reached ) ]]; then
         cat /tmp/startup.log >&2
         echo "FAIL: installer execution did not match the expected startup result." >&2
         exit 1
@@ -88,10 +90,10 @@ default_entra_options=(
     --entraTenantId= --entraClientId= --entraObjectId=
     --entraAuthEndpoint= --entraUsername=cc-vm-mi --entraUID=19000
 )
-run_startup 73
+run_startup "$MOCK_STARTUP_SUCCESS_CODE"
 assert_installer_args --useManagedIdentity --generateCsConfig \
     "${default_options[@]}" "${default_entra_options[@]}"
-run_startup 73 CYCLECLOUD_USERNAME= CYCLECLOUD_WEBSERVER_MAX_HEAP_SIZE= \
+run_startup "$MOCK_STARTUP_SUCCESS_CODE" CYCLECLOUD_USERNAME= CYCLECLOUD_WEBSERVER_MAX_HEAP_SIZE= \
     CYCLECLOUD_WEBSERVER_PORT= CYCLECLOUD_WEBSERVER_SSL_PORT= \
     CYCLECLOUD_WEBSERVER_CLUSTER_PORT= USE_WORKLOAD_IDENTITY= \
     GENERATE_CS_CONFIG= ENTRA_ENABLED= DRYRUN= NO_DEFAULT_ACCOUNT=
@@ -99,7 +101,7 @@ assert_installer_args --useManagedIdentity --generateCsConfig \
     "${default_options[@]}" "${default_entra_options[@]}"
 echo "PASS: unset and empty environment values use startup defaults."
 
-run_startup 73 DRYRUN=--dryrun NO_DEFAULT_ACCOUNT=--noDefaultAccount \
+run_startup "$MOCK_STARTUP_SUCCESS_CODE" DRYRUN=--dryrun NO_DEFAULT_ACCOUNT=--noDefaultAccount \
     USE_WORKLOAD_IDENTITY=true GENERATE_CS_CONFIG=false \
     CYCLECLOUD_USERNAME='admin user *' \
     CYCLECLOUD_USER_PUBKEY=$'ssh-rsa test key\nsecond line' \
@@ -118,7 +120,7 @@ assert_installer_args --dryrun --noDefaultAccount --useWorkloadIdentity \
     --entraAuthEndpoint= --entraUsername=cc-vm-mi --entraUID=19001
 echo "PASS: overrides preserve argument boundaries and existing flag syntax."
 
-run_startup 73 ENTRA_ENABLED=true \
+run_startup "$MOCK_STARTUP_SUCCESS_CODE" ENTRA_ENABLED=true \
     ENTRA_TENANT_ID=tenant ENTRA_CLIENT_ID=client ENTRA_OBJECT_ID=object \
     ENTRA_AUTH_ENDPOINT=https://example.test ENTRA_USERNAME= ENTRA_UID=
 assert_installer_args --useManagedIdentity --generateCsConfig --entraEnabled \
