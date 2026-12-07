@@ -20,7 +20,7 @@ if [[ ${1:-} != --container ]]; then
         --tmpfs /opt_cycle_server \
         --tmpfs /test-bin:exec \
         --mount "type=bind,source=$tests_dir/mounts.sh,target=/mounts.sh,readonly" \
-        --mount "type=bind,source=$tests_dir/../scripts/run_cyclecloud.sh,target=/startup.sh,readonly" \
+        --mount "type=bind,source=$tests_dir/../scripts/run_cyclecloud.sh,target=/run_cyclecloud.sh,readonly" \
         --entrypoint /bin/bash "$1" /mounts.sh --container
 fi
 
@@ -49,7 +49,7 @@ run_startup() {
     rm -f /tmp/installer-reached /tmp/installer-args
     setpriv --reuid=1169 --regid=1169 --clear-groups \
         env PATH="/test-bin:$PATH" "$@" \
-        /bin/bash /startup.sh > /tmp/startup.log 2>&1 || result=$?
+        /bin/bash /run_cyclecloud.sh > /tmp/startup.log 2>&1 || result=$?
     if [[ $result != "$expected" ]]; then
         cat /tmp/startup.log >&2
         echo "FAIL: expected startup exit $expected, got $result." >&2
