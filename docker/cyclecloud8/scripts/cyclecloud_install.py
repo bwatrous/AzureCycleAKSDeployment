@@ -69,6 +69,7 @@ def _catch_sys_error(cmd_list, stdin=None):
         return check_output(cmd_list, stdin=stdin, stderr=subprocess.PIPE)
     except CalledProcessError as e:
         e.cmd = "<redacted>"
+        e.args = (e.returncode, e.cmd)
         e.output = None
         e.stderr = None
         print("Command failed with exit status %s (command and output withheld)." % e.returncode)
