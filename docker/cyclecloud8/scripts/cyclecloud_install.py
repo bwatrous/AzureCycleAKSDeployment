@@ -63,19 +63,15 @@ def _write_config_data(data, filename):
     _catch_sys_error(["/opt/cycle_server/cycle_server", "import_data","-f", data_file])
 
 
-def _redact_cmd(cmd_list):
-    return [re.sub(r"^(--password=).*", r"\1***", str(arg)) for arg in cmd_list]
-
 def _catch_sys_error(cmd_list):
+    """Run a command without logging arguments or output that may contain credentials."""
     try:
-        output = check_output(cmd_list)
-        print(_redact_cmd(cmd_list))
-        print(output)
-        return output
+        return check_output(cmd_list, stderr=subprocess.PIPE)
     except CalledProcessError as e:
-        e.cmd = _redact_cmd(e.cmd)
-        print("Error with cmd: %s" % e.cmd)
-        print("Output: %s" % e.output)
+        e.cmd = "<redacted>"
+        e.output = None
+        e.stderr = None
+        print("Command failed with exit status %s (command and output withheld)." % e.returncode)
         raise
 
 def create_user(username):
@@ -204,9 +200,6 @@ def create_azure_account(vm_metadata, use_managed_identity, use_workload_identit
         azure_data["LockerAuthMode"] = "ManagedIdentity"
     else:
         azure_data["LockerAuthMode"] = "SharedAccessKey"
-
-    print("CycleCloud account data:")
-    print(json.dumps(azure_data))
 
     azure_data_file = os.path.join(tmpdir, "azure_data.json")
     with open(azure_data_file, 'w') as fp:
