@@ -63,10 +63,10 @@ def _write_config_data(data, filename):
     _catch_sys_error(["/opt/cycle_server/cycle_server", "import_data","-f", data_file])
 
 
-def _catch_sys_error(cmd_list):
+def _catch_sys_error(cmd_list, stdin=None):
     """Run a command without logging arguments or output that may contain credentials."""
     try:
-        return check_output(cmd_list, stderr=subprocess.PIPE)
+        return check_output(cmd_list, stdin=stdin, stderr=subprocess.PIPE)
     except CalledProcessError as e:
         e.cmd = "<redacted>"
         e.output = None
@@ -364,10 +364,8 @@ def letsEncrypt(fqdn):
     sleep(60)
     try:
         cmd_list = [cs_cmd, "keystore", "automatic", "--accept-terms", fqdn]
-        output = check_output(cmd_list)
-        print(cmd_list)
-        print(output)
-    except CalledProcessError as e:
+        _catch_sys_error(cmd_list)
+    except CalledProcessError:
         print("Error getting SSL cert from Lets Encrypt")
         print("Proceeding with self-signed cert")
 
@@ -456,15 +454,8 @@ def start_cc():
         print("WARNING: Corrupted datastore masterlog detected.   Restoring from last backup...")
         if not glob.glob("/opt/cycle_server/data/backups/backup-*"):
             raise Exception("ERROR: No backups found, but master.logfile is corrupt!")
-        try:
-            yes = subprocess.Popen(['echo', 'yes'], stdout=subprocess.PIPE)
-            output = subprocess.check_output(['/opt/cycle_server/util/restore.sh'], stdin=yes.stdout)
-            yes.wait()
-            print(output)
-        except CalledProcessError as e:
-            print("Error with cmd: %s" % e.cmd)
-            print("Output: %s" % e.output)
-            raise
+        with subprocess.Popen(['echo', 'yes'], stdout=subprocess.PIPE) as yes:
+            _catch_sys_error(['/opt/cycle_server/util/restore.sh'], stdin=yes.stdout)
 
     _catch_sys_error([cs_cmd, "start"])
 
