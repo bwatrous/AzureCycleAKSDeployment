@@ -354,7 +354,6 @@ def debug_check_service_account(username):
         decoded = output.decode("utf-8").strip() if output else ""
         if decoded:
             print("DEBUG: Service account '{}' found:".format(username))
-            print(decoded)
         else:
             print("DEBUG: Service account '{}' NOT found in AuthenticatedUser records.".format(username))
     except CalledProcessError:
