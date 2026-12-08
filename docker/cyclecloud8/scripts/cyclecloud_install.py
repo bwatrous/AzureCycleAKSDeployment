@@ -63,19 +63,16 @@ def _write_config_data(data, filename):
     _catch_sys_error(["/opt/cycle_server/cycle_server", "import_data","-f", data_file])
 
 
-def _redact_cmd(cmd_list):
-    return [re.sub(r"^(--password=).*", r"\1***", str(arg)) for arg in cmd_list]
-
-def _catch_sys_error(cmd_list):
+def _catch_sys_error(cmd_list, stdin=None):
+    """Run a command without logging arguments or output that may contain credentials."""
     try:
-        output = check_output(cmd_list)
-        print(_redact_cmd(cmd_list))
-        print(output)
-        return output
+        return check_output(cmd_list, stdin=stdin, stderr=subprocess.PIPE)
     except CalledProcessError as e:
-        e.cmd = _redact_cmd(e.cmd)
-        print("Error with cmd: %s" % e.cmd)
-        print("Output: %s" % e.output)
+        e.cmd = "<redacted>"
+        e.args = (e.returncode, e.cmd)
+        e.output = None
+        e.stderr = None
+        print("Command failed with exit status %s (command and output withheld)." % e.returncode)
         raise
 
 def create_user(username):
@@ -204,9 +201,6 @@ def create_azure_account(vm_metadata, use_managed_identity, use_workload_identit
         azure_data["LockerAuthMode"] = "ManagedIdentity"
     else:
         azure_data["LockerAuthMode"] = "SharedAccessKey"
-
-    print("CycleCloud account data:")
-    print(json.dumps(azure_data))
 
     azure_data_file = os.path.join(tmpdir, "azure_data.json")
     with open(azure_data_file, 'w') as fp:
@@ -360,7 +354,6 @@ def debug_check_service_account(username):
         decoded = output.decode("utf-8").strip() if output else ""
         if decoded:
             print("DEBUG: Service account '{}' found:".format(username))
-            print(decoded)
         else:
             print("DEBUG: Service account '{}' NOT found in AuthenticatedUser records.".format(username))
     except CalledProcessError:
@@ -371,10 +364,8 @@ def letsEncrypt(fqdn):
     sleep(60)
     try:
         cmd_list = [cs_cmd, "keystore", "automatic", "--accept-terms", fqdn]
-        output = check_output(cmd_list)
-        print(cmd_list)
-        print(output)
-    except CalledProcessError as e:
+        _catch_sys_error(cmd_list)
+    except CalledProcessError:
         print("Error getting SSL cert from Lets Encrypt")
         print("Proceeding with self-signed cert")
 
@@ -463,15 +454,8 @@ def start_cc():
         print("WARNING: Corrupted datastore masterlog detected.   Restoring from last backup...")
         if not glob.glob("/opt/cycle_server/data/backups/backup-*"):
             raise Exception("ERROR: No backups found, but master.logfile is corrupt!")
-        try:
-            yes = subprocess.Popen(['echo', 'yes'], stdout=subprocess.PIPE)
-            output = subprocess.check_output(['/opt/cycle_server/util/restore.sh'], stdin=yes.stdout)
-            yes.wait()
-            print(output)
-        except CalledProcessError as e:
-            print("Error with cmd: %s" % e.cmd)
-            print("Output: %s" % e.output)
-            raise
+        with subprocess.Popen(['echo', 'yes'], stdout=subprocess.PIPE) as yes:
+            _catch_sys_error(['/opt/cycle_server/util/restore.sh'], stdin=yes.stdout)
 
     _catch_sys_error([cs_cmd, "start"])
 
